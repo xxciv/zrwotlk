@@ -156,6 +156,17 @@ sed "s/IDENTIFIED BY 'trinity'/IDENTIFIED BY 'choose-a-password'/" sql/create/cr
   | mysql -u root -p
 ```
 
+Use a password without a single quote (`'`), which would break the `sed` line.
+
+**Running it again.** If the user or databases already exist (from an earlier attempt), the script stops
+with `ERROR 1396 (HY000) at line 1: Operation CREATE USER failed for 'trinity'@'localhost'`. Upstream's
+drop script removes the `trinity` user and the `auth`, `characters` and `world` databases; then run the
+create line again. Only do this while the databases are still empty (before step 7), since it deletes them:
+
+```sh
+mysql -u root -p < sql/create/drop_mysql_8.sql
+```
+
 You don't import anything by hand. `worldserver` fills empty databases itself on first start
 (`Updates.AutoSetup = 1`): `auth` and `characters` from `sql/base` in the source, and `world` from
 the full TDB dump. The `world` dump isn't in git. Download the release that matches the source, which
@@ -300,9 +311,9 @@ new `sql/updates` files on its next start. A new TDB release is only needed for 
 
 | Step | State |
 |---|---|
-| 1-2: packages, MySQL 8.4 from Oracle's repository | first run failed with plain `su` (`ldconfig` not found, no `mysql-server`); fix in the guide, rerun pending |
-| 3-4: source, compile, install | not run yet |
-| 5: databases | not run yet |
+| 1: packages, Clang as default compiler | verified on the VM 2026-11-29 (Clang 19.1.7, GCC 14.2, CMake 3.31.6, Boost 1.83, OpenSSL 3.5.9). The first try failed with plain `su` (`ldconfig` not found, no `mysql-server`); `su -` fixed it. |
+| 2-4: MySQL 8.4, source, compile | run on the VM up to step 5; output not reviewed here |
+| 5: databases | in progress: a rerun hit `ERROR 1396` (user left from an earlier attempt); drop-and-recreate note added |
 | 6: client data | not run yet |
 | 7-8: configuration, first start, realm address, account | not run yet |
 | 9: login and entering the world | not run yet |
