@@ -105,6 +105,31 @@ systemctl restart mysql
 exit   # back to your normal user
 ```
 
+### Optional: MySQL access from another PC
+
+To manage the databases from a desktop client (HeidiSQL, DBeaver, MySQL Workbench), let MySQL listen on
+the LAN and add an account for that PC's address only (`192.168.4.127` here). As root:
+
+```sh
+echo "bind-address = 0.0.0.0" >> /etc/mysql/mysql.conf.d/trinity.cnf
+systemctl restart mysql
+ss -ltnp | grep 3306    # 0.0.0.0:3306, not 127.0.0.1:3306
+```
+
+Then, after step 5 has created the databases, a `trinity` account for that PC with rights on the three
+server databases only (safer than root, and separate from `trinity@localhost`, which the servers use):
+
+```sh
+mysql -u root -p -e "CREATE USER 'trinity'@'192.168.4.127' IDENTIFIED BY 'a-strong-password';
+  GRANT ALL PRIVILEGES ON auth.* TO 'trinity'@'192.168.4.127';
+  GRANT ALL PRIVILEGES ON characters.* TO 'trinity'@'192.168.4.127';
+  GRANT ALL PRIVILEGES ON world.* TO 'trinity'@'192.168.4.127';"
+```
+
+For full root access instead, create `'root'@'192.168.4.127'` the same way with
+`GRANT ALL PRIVILEGES ON *.* ... WITH GRANT OPTION`. Avoid `'root'@'%'`. If the VM has a firewall, open
+TCP 3306 for that address only. If the PC's address changes, create the account again for the new one.
+
 ## 3. Source
 
 As your normal user, not root:
@@ -312,8 +337,8 @@ new `sql/updates` files on its next start. A new TDB release is only needed for 
 | Step | State |
 |---|---|
 | 1: packages, Clang as default compiler | verified on the VM 2026-11-29 (Clang 19.1.7, GCC 14.2, CMake 3.31.6, Boost 1.83, OpenSSL 3.5.9). The first try failed with plain `su` (`ldconfig` not found, no `mysql-server`); `su -` fixed it. |
-| 2-4: MySQL 8.4, source, compile | run on the VM up to step 5; output not reviewed here |
-| 5: databases | in progress: a rerun hit `ERROR 1396` (user left from an earlier attempt); drop-and-recreate note added |
-| 6: client data | not run yet |
-| 7-8: configuration, first start, realm address, account | not run yet |
-| 9: login and entering the world | not run yet |
+| 2: MySQL 8.4 from Oracle's repository, remote access from a LAN PC | verified on the VM 2026-11-29 |
+| 3-4: source, compile, install | verified on the VM 2026-11-29 |
+| 5: databases | verified 2026-11-29, after a rerun that hit `ERROR 1396` (user left from an earlier attempt; see the drop-and-recreate note) |
+| 6-8: client data, configuration, first start, realm | verified 2026-11-29: the server is up and running |
+| 9: login and entering the world | not confirmed yet |
