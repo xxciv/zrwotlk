@@ -21,10 +21,7 @@ pages, adapted where Debian 13 differs. The layout follows our
 | CMake 3.24, GCC 11.1 or Clang 11, Boost 1.74, OpenSSL 3, MySQL 8.0.34 | Debian 13 has CMake 3.31.6, GCC 14.2, Clang 19, Boost 1.83, OpenSSL 3.5. MySQL 8.4 LTS comes from Oracle. |
 | `git clone ... ~/TrinityCore`, install to `~/server` | Same steps, but kept under one folder: `~/wotlk/source`, `~/wotlk/source/build`, `~/wotlk/server`. |
 
-**What was verified, and how.** The package names, version minimums and config values here were
-checked against upstream's two pages and the `3.3.5` branch source (commit `e6570eb`, 2026-11-28),
-and the `su -` fix comes from a real failed run on our VM. The full build, database setup and first
-start haven't been run on the VM yet (see [step 11](#11-status)).
+**What was verified, and how.** Every step was run on our Debian 13 VM between 2026-11-29 and 2026-11-30, against the `3.3.5` branch (commit `e6570eb`, 2026-11-28), ending with a client logging in and playing. Problems we hit on the way are noted where they happen (`su -` in step 1, rerunning the database script in step 5).
 
 ## 0. VM sizing
 
@@ -341,4 +338,4 @@ new `sql/updates` files on its next start. A new TDB release is only needed for 
 | 3-4: source, compile, install | verified on the VM 2026-11-29 |
 | 5: databases | verified 2026-11-29, after a rerun that hit `ERROR 1396` (user left from an earlier attempt; see the drop-and-recreate note) |
 | 6-8: client data, configuration, first start, realm | verified 2026-11-29: the server is up and running |
-| 9: login and entering the world | not confirmed yet |
+| 9: login and entering the world | verified 2026-11-30: logged in and played from a client on the LAN |
