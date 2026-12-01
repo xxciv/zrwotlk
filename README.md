@@ -11,5 +11,7 @@ Warcraft: Wrath of the Lich King 3.3.5a (build 12340) server emulator, on Debian
   you have completed. Ported from zrbfacore's DungeonScale.
 - [`tools/wotlk/personal-xp-rate.patch`](tools/wotlk/personal-xp-rate.patch): `.zrxp rate 0-1` sets a
   character's own XP rate. Ported from zrbfacore.
+- [`tools/wotlk/solo-lfg.patch`](tools/wotlk/solo-lfg.patch): `DungeonFinder.Solo` lets one player (or a
+  partial group) queue for a dungeon and go straight in.
 
 The layout follows our BFA build, [zrbfacore](https://github.com/xxciv/zrbfacore).
