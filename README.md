@@ -13,5 +13,6 @@ Warcraft: Wrath of the Lich King 3.3.5a (build 12340) server emulator, on Debian
   character's own XP rate. Ported from zrbfacore.
 - [`tools/wotlk/solo-lfg.patch`](tools/wotlk/solo-lfg.patch): `DungeonFinder.Solo` lets one player (or a
   partial group) queue for a dungeon and go straight in.
+- [`PATCHNOTES.md`](PATCHNOTES.md): every change to our patches, newest first, with what to do to pick it up.
 
 The layout follows our BFA build, [zrbfacore](https://github.com/xxciv/zrbfacore).
