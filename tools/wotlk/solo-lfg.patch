@@ -1,0 +1,80 @@
+diff --git a/src/server/game/DungeonFinding/LFGQueue.cpp b/src/server/game/DungeonFinding/LFGQueue.cpp
+index 08202472..f5b343f0 100644
+--- a/src/server/game/DungeonFinding/LFGQueue.cpp
++++ b/src/server/game/DungeonFinding/LFGQueue.cpp
+@@ -24,6 +24,7 @@
+ #include "LFGQueue.h"
+ #include "LFGMgr.h"
+ #include "Log.h"
++#include "World.h"
+ 
+ namespace lfg
+ {
+@@ -421,8 +422,11 @@ LfgCompatibility LFGQueue::CheckCompatibility(GuidList check)
+         }
+     }
+ 
++    // DungeonFinder.Solo: whatever is queued (one player or a partial group) gets a dungeon right away
++    bool const solo = sWorld->getBoolConfig(CONFIG_LFG_SOLO);
++
+     // Group with less that MAX_GROUP_SIZE members always compatible
+-    if (check.size() == 1 && numPlayers != MAX_GROUP_SIZE)
++    if (!solo && check.size() == 1 && numPlayers != MAX_GROUP_SIZE)
+     {
+         TC_LOG_DEBUG("lfg.queue.match.compatibility.check", "Guids: ({}) single group. Compatibles", GetDetailedMatchRoles(check));
+         LfgQueueDataContainer::iterator itQueue = QueueDataStore.find(check.front());
+@@ -520,7 +524,7 @@ LfgCompatibility LFGQueue::CheckCompatibility(GuidList check)
+     }
+ 
+     // Enough players?
+-    if (numPlayers != MAX_GROUP_SIZE)
++    if (!solo && numPlayers != MAX_GROUP_SIZE)
+     {
+         TC_LOG_DEBUG("lfg.queue.match.compatibility.check", "Guids: ({}) Compatibles but not enough players({})", GetDetailedMatchRoles(check), numPlayers);
+         LfgCompatibilityData data(LFG_COMPATIBLES_WITH_LESS_PLAYERS);
+diff --git a/src/server/game/World/World.cpp b/src/server/game/World/World.cpp
+index 60a73d6f..accb532f 100644
+--- a/src/server/game/World/World.cpp
++++ b/src/server/game/World/World.cpp
+@@ -1492,6 +1492,7 @@ void World::LoadConfigSettings(bool reload)
+ 
+     // Dungeon finder
+     m_int_configs[CONFIG_LFG_OPTIONSMASK] = sConfigMgr->GetIntDefault("DungeonFinder.OptionsMask", 1);
++    m_bool_configs[CONFIG_LFG_SOLO] = sConfigMgr->GetBoolDefault("DungeonFinder.Solo", false);
+ 
+     // DBC_ItemAttributes
+     m_bool_configs[CONFIG_DBC_ENFORCE_ITEM_ATTRIBUTES] = sConfigMgr->GetBoolDefault("DBC.EnforceItemAttributes", true);
+diff --git a/src/server/game/World/World.h b/src/server/game/World/World.h
+index 0058f746..dae386ce 100644
+--- a/src/server/game/World/World.h
++++ b/src/server/game/World/World.h
+@@ -179,6 +179,7 @@ enum WorldBoolConfigs : uint32
+     CONFIG_REGEN_HP_CANNOT_REACH_TARGET_IN_RAID,
+     CONFIG_ALLOW_LOGGING_IP_ADDRESSES_IN_DATABASE,
+     CONFIG_EXTENDED_ACCOUNT_NAME_LENGTH_LIMIT,
++    CONFIG_LFG_SOLO,
+     BOOL_CONFIG_VALUE_COUNT
+ };
+ 
+diff --git a/src/server/worldserver/worldserver.conf.dist b/src/server/worldserver/worldserver.conf.dist
+index b699a279..305004f2 100644
+--- a/src/server/worldserver/worldserver.conf.dist
++++ b/src/server/worldserver/worldserver.conf.dist
+@@ -1295,6 +1295,17 @@ DeletedCharacterTicketTrace = 0
+ 
+ DungeonFinder.OptionsMask = 1
+ 
++#
++#     DungeonFinder.Solo
++#        Description: Dungeon finder groups do not need five players. A player
++#                     queuing alone (or a group of 2-4) is offered a dungeon right
++#                     away, as its own group, instead of waiting for a tank, a
++#                     healer and three DPS. Pair it with DungeonScale.
++#        Default:     0 - (Disabled, blizzlike: a full group of 5 is needed)
++#                     1 - (Enabled)
++
++DungeonFinder.Solo = 1
++
+ #
+ #   DBC.EnforceItemAttributes
+ #        Description: Disallow overriding item attributes stored in DBC files with values from the

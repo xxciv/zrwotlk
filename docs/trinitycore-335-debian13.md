@@ -150,6 +150,7 @@ git clone https://github.com/xxciv/zrwotlk.git tools-repo
 cd source
 git apply ../tools-repo/tools/wotlk/dungeon-scale.patch
 git apply ../tools-repo/tools/wotlk/personal-xp-rate.patch
+git apply ../tools-repo/tools/wotlk/solo-lfg.patch
 ```
 
 `dungeon-scale.patch` scales 5-man dungeon creatures to the number of players inside, so one player can
@@ -168,6 +169,12 @@ normal and `.zrxp rate` shows the current rate. The rate is saved per character 
 in `sql/custom/characters`). Files: `scripts/Custom/zr_xp_rate.cpp` (new). Every player can use `.zrxp`
 (it needs the same permission as `.commands`). `.dungeonscale` stays GM-only (same as `.npc info`). A
 dot command an account may not use is sent as normal chat instead.
+
+`solo-lfg.patch` (after `personal-xp-rate.patch`) lets the dungeon finder send a player who queues alone
+(or a group of 2-4) into a dungeon right away, as its own group, instead of waiting for a full group of five.
+Stock 3.3.5 has no such option. The switch is `DungeonFinder.Solo` (step 7). Random-dungeon rewards still
+come from the final boss, and leaving the dungeon alone ends the one-player group as usual. Files:
+`LFGQueue.cpp`, `World.h/.cpp` and `worldserver.conf.dist`.
 
 **Already built without them?** Apply the patches in `~/wotlk/source`, then run step 4 again (cmake
 picks up the new files) and add the settings from step 7. **Already applied an older version of a
@@ -325,6 +332,18 @@ an achievement for completing it that counts there: "The Deadmines" or "Utgarde 
 Heroic, "Heroic: Utgarde Keep" only in Heroic. `DungeonScale.XP.Enable = 0` stops kill XP inside every
 scaled instance, for testing. Quests still give XP either way.
 
+### Solo dungeon finder
+
+`solo-lfg.patch` (step 3) adds `DungeonFinder.Solo` next to `DungeonFinder.OptionsMask` in
+`worldserver.conf.dist`. It is off when the setting is missing, so add it to your `worldserver.conf`:
+
+```sh
+grep -q '^DungeonFinder.Solo' ~/wotlk/server/etc/worldserver.conf || echo 'DungeonFinder.Solo = 1' >> ~/wotlk/server/etc/worldserver.conf
+```
+
+Then restart `worldserver` (or `.reload config`). Queue for a dungeon alone: the "dungeon found" window
+pops up within a few seconds; accept it to be teleported in. Set it to 0 for the blizzlike five-player queue.
+
 ## 8. Realm address, ports and the first account
 
 The realm list ships with `127.0.0.1`. For clients on other machines, set the VM's LAN address:
@@ -396,4 +415,5 @@ new `sql/updates` files on its next start. A new TDB release is only needed for 
 | 5: databases | verified 2026-11-29, after a rerun that hit `ERROR 1396` (user left from an earlier attempt; see the drop-and-recreate note) |
 | 6-8: client data, configuration, first start, realm | verified 2026-11-29: the server is up and running |
 | 9: login and entering the world | verified 2026-11-30: logged in and played from a client on the LAN |
+| 3: `solo-lfg` | 2026-12-01: applies cleanly on its own and after the other two, and `worldserver` builds and links with all three. Not yet run on the VM. |
 | 3: our patches (`dungeon-scale`, `personal-xp-rate`) | 2026-12-01: both apply cleanly to `e6570eb` and to the `3.3.5` branch head of that day, and `worldserver` builds and links with them (Clang 18, RelWithDebInfo). Running on the VM 2026-11-30: confirmed working in-game (`.zrxp` as a normal player). |
