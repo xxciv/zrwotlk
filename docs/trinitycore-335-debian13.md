@@ -165,11 +165,15 @@ end of `worldserver.conf.dist`. Settings and GM commands: step 7.
 `.zrxp rate 0.5` halves all XP (kills, quests, exploration), `.zrxp rate 0` stops it, `.zrxp rate 1` is
 normal and `.zrxp rate` shows the current rate. The rate is saved per character in a new
 `character_xp_rate` table, which `worldserver` creates itself on its next start (the patch puts the SQL
-in `sql/custom/characters`). Files: `scripts/Custom/zr_xp_rate.cpp` (new). Like in BFA, `.zrxp` needs
-the same permission as `.npc info` (GM accounts).
+in `sql/custom/characters`). Files: `scripts/Custom/zr_xp_rate.cpp` (new). Every player can use `.zrxp`
+(it needs the same permission as `.commands`). `.dungeonscale` stays GM-only (same as `.npc info`). A
+dot command an account may not use is sent as normal chat instead.
 
 **Already built without them?** Apply the patches in `~/wotlk/source`, then run step 4 again (cmake
-picks up the new files) and add the settings from step 7. After `git pull` (step 10) the patches are
+picks up the new files) and add the settings from step 7. **Already applied an older version of a
+patch?** Reverse it with the copy you applied (`git apply -R <old patch>`), or start clean with
+`git checkout -- . && git clean -fd src/server/scripts/Custom sql/custom` (this drops all local changes in
+the source), then apply the current patches. After `git pull` (step 10) the patches are
 still applied; if a pull refuses because of them, `git stash`, pull, then `git stash pop`.
 
 ## 4. Configure and compile
