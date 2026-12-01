@@ -1,0 +1,166 @@
+diff --git a/sql/custom/characters/2026_12_01_00_character_xp_rate.sql b/sql/custom/characters/2026_12_01_00_character_xp_rate.sql
+new file mode 100644
+index 00000000..27eed837
+--- /dev/null
++++ b/sql/custom/characters/2026_12_01_00_character_xp_rate.sql
+@@ -0,0 +1,7 @@
++-- zrwotlk personal-xp-rate.patch: each character's own XP rate (.zrxp rate 0-1).
++-- No row = normal rate (1). worldserver applies this file itself (sql/custom/characters).
++CREATE TABLE IF NOT EXISTS `character_xp_rate` (
++  `guid` INT UNSIGNED NOT NULL COMMENT 'characters.guid',
++  `rate` FLOAT NOT NULL DEFAULT 1 COMMENT '0 = no XP, 1 = normal',
++  PRIMARY KEY (`guid`)
++) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+diff --git a/src/server/scripts/Custom/custom_script_loader.cpp b/src/server/scripts/Custom/custom_script_loader.cpp
+index a0ec6338..b2c6f8e4 100644
+--- a/src/server/scripts/Custom/custom_script_loader.cpp
++++ b/src/server/scripts/Custom/custom_script_loader.cpp
+@@ -17,10 +17,12 @@
+ 
+ // This is where scripts' loading functions should be declared:
+ void AddSC_dungeon_scale();
++void AddSC_zr_xp_rate();
+ 
+ // The name of this function should match:
+ // void Add${NameOfDirectory}Scripts()
+ void AddCustomScripts()
+ {
+     AddSC_dungeon_scale();
++    AddSC_zr_xp_rate();
+ }
+diff --git a/src/server/scripts/Custom/zr_xp_rate.cpp b/src/server/scripts/Custom/zr_xp_rate.cpp
+new file mode 100644
+index 00000000..528a4dd7
+--- /dev/null
++++ b/src/server/scripts/Custom/zr_xp_rate.cpp
+@@ -0,0 +1,130 @@
++/*
++ * Personal XP rate: `.zrxp rate <0-1>` sets the character's own XP multiplier (0.5 = half, 0 = no XP), saved in
++ * characters.character_xp_rate. Ported to TrinityCore 3.3.5 from zrbfacore (tools/bfa/personal-xp-rate.patch).
++ * It applies to every XP source (kills, quests, exploration); rested XP is based on the reduced kill XP.
++ */
++
++#include "ScriptMgr.h"
++#include "Chat.h"
++#include "ChatCommand.h"
++#include "DatabaseEnv.h"
++#include "Player.h"
++#include "RBAC.h"
++#include "WorldSession.h"
++
++#include <algorithm>
++#include <mutex>
++#include <unordered_map>
++
++using namespace Trinity::ChatCommands;
++
++namespace
++{
++    std::mutex _xpRateLock;
++    std::unordered_map<ObjectGuid::LowType, float> _xpRates;    // only characters online with a rate below 1
++
++    float GetXpRate(Player const* player)
++    {
++        std::lock_guard<std::mutex> lock(_xpRateLock);
++        auto itr = _xpRates.find(player->GetGUID().GetCounter());
++        return itr != _xpRates.end() ? itr->second : 1.0f;
++    }
++
++    void SetXpRate(ObjectGuid::LowType guid, float rate)
++    {
++        std::lock_guard<std::mutex> lock(_xpRateLock);
++        if (rate >= 1.0f)
++            _xpRates.erase(guid);
++        else
++            _xpRates[guid] = rate;
++    }
++
++    class XpRatePlayerScript : public PlayerScript
++    {
++    public:
++        XpRatePlayerScript() : PlayerScript("XpRatePlayerScript") { }
++
++        void OnGiveXP(Player* player, uint32& amount, Unit* /*victim*/) override
++        {
++            float rate = GetXpRate(player);
++            if (rate < 1.0f)
++                amount = uint32(amount * rate + 0.5f);
++        }
++
++        void OnLogin(Player* player, bool /*firstLogin*/) override
++        {
++            ObjectGuid::LowType guid = player->GetGUID().GetCounter();
++            if (QueryResult result = CharacterDatabase.PQuery("SELECT rate FROM character_xp_rate WHERE guid = {}", guid))
++                SetXpRate(guid, std::clamp((*result)[0].GetFloat(), 0.0f, 1.0f));
++
++            float rate = GetXpRate(player);
++            if (rate < 1.0f)
++                ChatHandler(player->GetSession()).PSendSysMessage("|cffffd000Your XP rate is %.2f.|r Change it with .zrxp rate 0-1.", rate);
++        }
++
++        void OnLogout(Player* player) override
++        {
++            std::lock_guard<std::mutex> lock(_xpRateLock);
++            _xpRates.erase(player->GetGUID().GetCounter());
++        }
++
++        void OnDelete(ObjectGuid guid, uint32 /*accountId*/) override
++        {
++            CharacterDatabase.PExecute("DELETE FROM character_xp_rate WHERE guid = {}", guid.GetCounter());
++        }
++    };
++
++    class XpRateCommandScript : public CommandScript
++    {
++    public:
++        XpRateCommandScript() : CommandScript("XpRateCommandScript") { }
++
++        ChatCommandTable GetCommands() const override
++        {
++            static ChatCommandTable zrxpCommandTable =
++            {
++                { "rate", HandleRateCommand, rbac::RBAC_PERM_COMMAND_COMMANDS, Console::No },   // every player has .commands
++            };
++            static ChatCommandTable commandTable =
++            {
++                { "zrxp", zrxpCommandTable },
++            };
++            return commandTable;
++        }
++
++        // .zrxp rate [0-1]: show or set your own XP rate (1 = normal, 0.5 = half, 0 = none)
++        static bool HandleRateCommand(ChatHandler* handler, Optional<float> rateArg)
++        {
++            Player* player = handler->GetSession()->GetPlayer();
++            if (!rateArg)
++            {
++                handler->PSendSysMessage("Your XP rate is %.2f (1 = normal, 0 = no XP). Set it with .zrxp rate 0-1.", GetXpRate(player));
++                return true;
++            }
++
++            float rate = *rateArg;
++            if (rate < 0.0f || rate > 1.0f)
++            {
++                handler->SendSysMessage("Use a number from 0 to 1, for example .zrxp rate 0.5");
++                handler->SetSentErrorMessage(true);
++                return false;
++            }
++
++            ObjectGuid::LowType guid = player->GetGUID().GetCounter();
++            SetXpRate(guid, rate);
++            if (rate >= 1.0f)
++                CharacterDatabase.PExecute("DELETE FROM character_xp_rate WHERE guid = {}", guid);
++            else
++                CharacterDatabase.PExecute("REPLACE INTO character_xp_rate (guid, rate) VALUES ({}, {})", guid, rate);
++
++            handler->PSendSysMessage("Your XP rate is now %.2f%s.", rate, rate <= 0.0f ? " (no XP)" : "");
++            return true;
++        }
++    };
++}
++
++void AddSC_zr_xp_rate()
++{
++    new XpRatePlayerScript();
++    new XpRateCommandScript();
++}
