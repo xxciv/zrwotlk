@@ -392,4 +392,4 @@ new `sql/updates` files on its next start. A new TDB release is only needed for 
 | 5: databases | verified 2026-11-29, after a rerun that hit `ERROR 1396` (user left from an earlier attempt; see the drop-and-recreate note) |
 | 6-8: client data, configuration, first start, realm | verified 2026-11-29: the server is up and running |
 | 9: login and entering the world | verified 2026-11-30: logged in and played from a client on the LAN |
-| 3: our patches (`dungeon-scale`, `personal-xp-rate`) | 2026-12-01: both apply cleanly to `e6570eb` and to the `3.3.5` branch head of that day, and the changed files compile with Clang. Not yet run on the VM. |
+| 3: our patches (`dungeon-scale`, `personal-xp-rate`) | 2026-12-01: both apply cleanly to `e6570eb` and to the `3.3.5` branch head of that day, and `worldserver` builds and links with them (Clang 18, RelWithDebInfo). Not yet run on the VM. |
