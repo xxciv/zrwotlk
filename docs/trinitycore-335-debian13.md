@@ -139,6 +139,39 @@ git clone -b 3.3.5 https://github.com/TrinityCore/TrinityCore.git source
 Upstream's page calls it the "3.3.5a branch" and marks it as recommended for starters; the branch
 itself is named `3.3.5`. `master` is a different client (retail) and isn't used here.
 
+### Our patches
+
+Our own features, ported from the [BFA build](https://github.com/xxciv/zrbfacore), live in this repository
+under `tools/wotlk`. Apply them to the source before compiling, in this order:
+
+```sh
+cd ~/wotlk
+git clone https://github.com/xxciv/zrwotlk.git tools-repo
+cd source
+git apply ../tools-repo/tools/wotlk/dungeon-scale.patch
+git apply ../tools-repo/tools/wotlk/personal-xp-rate.patch
+```
+
+`dungeon-scale.patch` scales 5-man dungeon creatures to the number of players inside, so one player can
+clear a dungeon meant for five: health and damage drop to about a third solo and rise in a straight
+line to stock values at a full group. No single hit from a scaled creature takes more than 35% of your
+max health. Kill XP inside a scaled dungeon stops once you have its completion achievement (quests still
+give XP). It is zrbfacore's DungeonScale (`dungeon-scale.patch` with its `-xp`, `-quest-xp` and
+`-guardians` follow-ups) in one patch. Files: `scripts/Custom/dungeon_scale.cpp` (new), small core hooks
+in `ScriptMgr.h/.cpp`, `Creature.cpp`, `Unit.cpp` and `Player.cpp`, and a `DUNGEON SCALE` block at the
+end of `worldserver.conf.dist`. Settings and GM commands: step 7.
+
+`personal-xp-rate.patch` (after `dungeon-scale.patch`) lets each character slow its own leveling:
+`.zrxp rate 0.5` halves all XP (kills, quests, exploration), `.zrxp rate 0` stops it, `.zrxp rate 1` is
+normal and `.zrxp rate` shows the current rate. The rate is saved per character in a new
+`character_xp_rate` table, which `worldserver` creates itself on its next start (the patch puts the SQL
+in `sql/custom/characters`). Files: `scripts/Custom/zr_xp_rate.cpp` (new). Like in BFA, `.zrxp` needs
+the same permission as `.npc info` (GM accounts).
+
+**Already built without them?** Apply the patches in `~/wotlk/source`, then run step 4 again (cmake
+picks up the new files) and add the settings from step 7. After `git pull` (step 10) the patches are
+still applied; if a pull refuses because of them, `git stash`, pull, then `git stash pop`.
+
 ## 4. Configure and compile
 
 ```sh
@@ -268,6 +301,26 @@ early, read `~/wotlk/server/logs/Server.log`; "File ... is missing" means the TD
 `bin/` (step 5), "Map file ... does not exist" means `DataDir` is wrong or client data is missing
 (step 6).
 
+### Solo dungeons (DungeonScale)
+
+`dungeon-scale.patch` (step 3) adds its settings to the end of `worldserver.conf.dist`. Copy the block
+into your `worldserver.conf` once (the second time, `grep` finds it and nothing is added):
+
+```sh
+grep -q '^DungeonScale.Enable' ~/wotlk/server/etc/worldserver.conf || sed -n '/^# DUNGEON SCALE$/,$p' ~/wotlk/server/etc/worldserver.conf.dist >> ~/wotlk/server/etc/worldserver.conf
+```
+
+Then restart `worldserver`. Its log shows `[DungeonScale] Loaded config: ENABLED`. Inside a dungeon,
+`.dungeonscale info` shows the multipliers in use and whether kills give XP there, and `.dungeonscale
+creature` shows them for the selected creature. Make a dungeon easier or harder with lines like
+`DungeonScale.Map.36.Damage = 0.25` (36 is The Deadmines), then `.reload config`. Raids are off
+(`DungeonScale.Raid.Enable = 0`).
+
+`DungeonScale.XP.StopAfterCompletion` (on unless set to 0) stops kill XP inside a dungeon once you have
+an achievement for completing it that counts there: "The Deadmines" or "Utgarde Keep" in Normal and
+Heroic, "Heroic: Utgarde Keep" only in Heroic. `DungeonScale.XP.Enable = 0` stops kill XP inside every
+scaled instance, for testing. Quests still give XP either way.
+
 ## 8. Realm address, ports and the first account
 
 The realm list ships with `127.0.0.1`. For clients on other machines, set the VM's LAN address:
@@ -339,3 +392,4 @@ new `sql/updates` files on its next start. A new TDB release is only needed for 
 | 5: databases | verified 2026-11-29, after a rerun that hit `ERROR 1396` (user left from an earlier attempt; see the drop-and-recreate note) |
 | 6-8: client data, configuration, first start, realm | verified 2026-11-29: the server is up and running |
 | 9: login and entering the world | verified 2026-11-30: logged in and played from a client on the LAN |
+| 3: our patches (`dungeon-scale`, `personal-xp-rate`) | 2026-12-01: both apply cleanly to `e6570eb` and to the `3.3.5` branch head of that day, and the changed files compile with Clang. Not yet run on the VM. |

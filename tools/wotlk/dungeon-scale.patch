@@ -1,0 +1,1437 @@
+diff --git a/src/server/game/Entities/Creature/Creature.cpp b/src/server/game/Entities/Creature/Creature.cpp
+index a0fa59a1..9646d3bc 100644
+--- a/src/server/game/Entities/Creature/Creature.cpp
++++ b/src/server/game/Entities/Creature/Creature.cpp
+@@ -45,6 +45,7 @@
+ #include "QueryPackets.h"
+ #include "QuestDef.h"
+ #include "ScriptedGossip.h"
++#include "ScriptMgr.h"
+ #include "SpellAuraEffects.h"
+ #include "SpellMgr.h"
+ #include "TemporarySummon.h"
+@@ -295,6 +296,8 @@ void Creature::AddToWorld()
+ 
+         if (GetZoneScript())
+             GetZoneScript()->OnCreatureCreate(this);
++
++        sScriptMgr->OnCreatureAddWorld(this);
+     }
+ }
+ 
+@@ -302,6 +305,8 @@ void Creature::RemoveFromWorld()
+ {
+     if (IsInWorld())
+     {
++        sScriptMgr->OnCreatureRemoveWorld(this);
++
+         if (GetZoneScript())
+             GetZoneScript()->OnCreatureRemove(this);
+ 
+@@ -1488,6 +1493,8 @@ void Creature::UpdateLevelDependantStats()
+ 
+     float armor = (float)stats->GenerateArmor(cInfo); /// @todo Why is this treated as uint32 when it's a float?
+     SetStatFlatModifier(UNIT_MOD_ARMOR, BASE_VALUE, armor);
++
++    sScriptMgr->OnCreatureSelectLevel(this);
+ }
+ 
+ float Creature::_GetHealthMod(int32 Rank)
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+index 247adf8b..21174d67 100644
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -922,6 +922,8 @@ void Player::Update(uint32 p_time)
+     if (!IsInWorld())
+         return;
+ 
++    sScriptMgr->OnPlayerUpdate(this, p_time);
++
+     // undelivered mail
+     if (m_nextMailDelivereTime && m_nextMailDelivereTime <= GameTime::GetGameTime())
+     {
+@@ -2399,6 +2401,8 @@ void Player::GiveXP(uint32 xp, Unit* victim, float group_rate)
+     uint8 level = GetLevel();
+ 
+     sScriptMgr->OnGivePlayerXP(this, xp, victim);
++    if (!xp)                                                // a script took all of it
++        return;
+ 
+     // XP to money conversion processed in Player::RewardQuest
+     if (IsMaxLevel())
+diff --git a/src/server/game/Entities/Unit/Unit.cpp b/src/server/game/Entities/Unit/Unit.cpp
+index 38b49a27..dfb68175 100644
+--- a/src/server/game/Entities/Unit/Unit.cpp
++++ b/src/server/game/Entities/Unit/Unit.cpp
+@@ -6108,6 +6108,8 @@ void Unit::SetCharm(Unit* charm, bool apply)
+     Unit* victim = healInfo.GetTarget();
+     uint32 addhealth = healInfo.GetHeal();
+ 
++    sScriptMgr->ModifyHealReceived(healer, victim, addhealth);
++
+     if (UnitAI* victimAI = victim->GetAI())
+         victimAI->HealReceived(healer, addhealth);
+ 
+diff --git a/src/server/game/Scripting/ScriptMgr.cpp b/src/server/game/Scripting/ScriptMgr.cpp
+index 9e672f4f..44024c6d 100644
+--- a/src/server/game/Scripting/ScriptMgr.cpp
++++ b/src/server/game/Scripting/ScriptMgr.cpp
+@@ -1866,6 +1866,11 @@ void ScriptMgr::OnGivePlayerXP(Player* player, uint32& amount, Unit* victim)
+     FOREACH_SCRIPT(PlayerScript)->OnGiveXP(player, amount, victim);
+ }
+ 
++void ScriptMgr::OnPlayerUpdate(Player* player, uint32 diff)
++{
++    FOREACH_SCRIPT(PlayerScript)->OnUpdate(player, diff);
++}
++
+ void ScriptMgr::OnPlayerReputationChange(Player* player, uint32 factionID, int32& standing, bool incremental)
+ {
+     FOREACH_SCRIPT(PlayerScript)->OnReputationChange(player, factionID, standing, incremental);
+@@ -2131,6 +2136,30 @@ void ScriptMgr::ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& dama
+     FOREACH_SCRIPT(UnitScript)->ModifySpellDamageTaken(target, attacker, damage);
+ }
+ 
++void ScriptMgr::ModifyHealReceived(Unit* healer, Unit* receiver, uint32& heal)
++{
++    FOREACH_SCRIPT(UnitScript)->ModifyHealReceived(healer, receiver, heal);
++}
++
++// AllCreature
++void ScriptMgr::OnCreatureAddWorld(Creature* creature)
++{
++    ASSERT(creature);
++    FOREACH_SCRIPT(AllCreatureScript)->OnCreatureAddWorld(creature);
++}
++
++void ScriptMgr::OnCreatureRemoveWorld(Creature* creature)
++{
++    ASSERT(creature);
++    FOREACH_SCRIPT(AllCreatureScript)->OnCreatureRemoveWorld(creature);
++}
++
++void ScriptMgr::OnCreatureSelectLevel(Creature* creature)
++{
++    ASSERT(creature);
++    FOREACH_SCRIPT(AllCreatureScript)->OnCreatureSelectLevel(creature);
++}
++
+ SpellScriptLoader::SpellScriptLoader(char const* name)
+     : ScriptObject(name)
+ {
+@@ -2387,6 +2416,10 @@ void UnitScript::ModifySpellDamageTaken(Unit* /*target*/, Unit* /*attacker*/, in
+ {
+ }
+ 
++void UnitScript::ModifyHealReceived(Unit* /*healer*/, Unit* /*receiver*/, uint32& /*heal*/)
++{
++}
++
+ CreatureScript::CreatureScript(char const* name)
+     : ScriptObject(name)
+ {
+@@ -2610,6 +2643,10 @@ void PlayerScript::OnGiveXP(Player* /*player*/, uint32& /*amount*/, Unit* /*vict
+ {
+ }
+ 
++void PlayerScript::OnUpdate(Player* /*player*/, uint32 /*diff*/)
++{
++}
++
+ void PlayerScript::OnReputationChange(Player* /*player*/, uint32 /*factionId*/, int32& /*standing*/, bool /*incremental*/)
+ {
+ }
+@@ -2814,6 +2851,24 @@ void GroupScript::OnDisband(Group* /*group*/)
+ {
+ }
+ 
++AllCreatureScript::AllCreatureScript(char const* name)
++    : ScriptObject(name)
++{
++    ScriptRegistry<AllCreatureScript>::Instance()->AddScript(this);
++}
++
++void AllCreatureScript::OnCreatureAddWorld(Creature* /*creature*/)
++{
++}
++
++void AllCreatureScript::OnCreatureRemoveWorld(Creature* /*creature*/)
++{
++}
++
++void AllCreatureScript::OnCreatureSelectLevel(Creature* /*creature*/)
++{
++}
++
+ // Specialize for each script type class like so:
+ template class TC_GAME_API ScriptRegistry<SpellScriptLoader>;
+ template class TC_GAME_API ScriptRegistry<ServerScript>;
+@@ -2840,5 +2895,6 @@ template class TC_GAME_API ScriptRegistry<AchievementCriteriaScript>;
+ template class TC_GAME_API ScriptRegistry<PlayerScript>;
+ template class TC_GAME_API ScriptRegistry<GuildScript>;
+ template class TC_GAME_API ScriptRegistry<GroupScript>;
++template class TC_GAME_API ScriptRegistry<AllCreatureScript>;
+ template class TC_GAME_API ScriptRegistry<UnitScript>;
+ template class TC_GAME_API ScriptRegistry<AccountScript>;
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+index c50e63e7..1abebac1 100644
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -398,6 +398,9 @@ class TC_GAME_API UnitScript : public ScriptObject
+ 
+         // Called when Spell Damage is being Dealt
+         virtual void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage);
++
++        // Called before a heal is applied to the receiver's health (OnHeal runs after it, with the actual gain)
++        virtual void ModifyHealReceived(Unit* healer, Unit* receiver, uint32& heal);
+ };
+ 
+ class TC_GAME_API CreatureScript : public ScriptObject
+@@ -651,6 +654,9 @@ class TC_GAME_API PlayerScript : public ScriptObject
+         // Called when a player gains XP (before anything is given)
+         virtual void OnGiveXP(Player* player, uint32& amount, Unit* victim);
+ 
++        // Called on every Player::Update, on the thread updating the player's map
++        virtual void OnUpdate(Player* player, uint32 diff);
++
+         // Called when a player's reputation changes (before it is actually changed)
+         virtual void OnReputationChange(Player* player, uint32 factionId, int32& standing, bool incremental);
+ 
+@@ -815,6 +821,24 @@ class TC_GAME_API GroupScript : public ScriptObject
+         virtual void OnDisband(Group* group);
+ };
+ 
++class TC_GAME_API AllCreatureScript : public ScriptObject
++{
++    protected:
++
++        explicit AllCreatureScript(char const* name);
++
++    public:
++
++        // Called after a creature has been added to the world (its level, health and damage are set by then).
++        virtual void OnCreatureAddWorld(Creature* creature);
++
++        // Called before a creature is removed from the world.
++        virtual void OnCreatureRemoveWorld(Creature* creature);
++
++        // Called after Creature::UpdateLevelDependantStats() has (re)set level, health and damage (entry change).
++        virtual void OnCreatureSelectLevel(Creature* creature);
++};
++
+ // Manages registration, loading, and execution of scripts.
+ class TC_GAME_API ScriptMgr
+ {
+@@ -1012,6 +1036,7 @@ class TC_GAME_API ScriptMgr
+         void OnPlayerMoneyChanged(Player* player, int32& amount);
+         void OnPlayerMoneyLimit(Player* player, int32 amount);
+         void OnGivePlayerXP(Player* player, uint32& amount, Unit* victim);
++        void OnPlayerUpdate(Player* player, uint32 diff);
+         void OnPlayerReputationChange(Player* player, uint32 factionID, int32& standing, bool incremental);
+         void OnPlayerDuelRequest(Player* target, Player* challenger);
+         void OnPlayerDuelStart(Player* player1, Player* player2);
+@@ -1069,6 +1094,12 @@ class TC_GAME_API ScriptMgr
+         void OnGroupChangeLeader(Group* group, ObjectGuid newLeaderGuid, ObjectGuid oldLeaderGuid);
+         void OnGroupDisband(Group* group);
+ 
++    public: /* AllCreatureScript */
++
++        void OnCreatureAddWorld(Creature* creature);
++        void OnCreatureRemoveWorld(Creature* creature);
++        void OnCreatureSelectLevel(Creature* creature);
++
+     public: /* UnitScript */
+ 
+         void OnHeal(Unit* healer, Unit* reciever, uint32& gain);
+@@ -1076,6 +1107,7 @@ class TC_GAME_API ScriptMgr
+         void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage);
+         void ModifyMeleeDamage(Unit* target, Unit* attacker, uint32& damage);
+         void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage);
++        void ModifyHealReceived(Unit* healer, Unit* receiver, uint32& heal);
+ 
+     private:
+         uint32 _scriptCount;
+diff --git a/src/server/scripts/Custom/custom_script_loader.cpp b/src/server/scripts/Custom/custom_script_loader.cpp
+index 9e5e9ba2..a0ec6338 100644
+--- a/src/server/scripts/Custom/custom_script_loader.cpp
++++ b/src/server/scripts/Custom/custom_script_loader.cpp
+@@ -16,9 +16,11 @@
+  */
+ 
+ // This is where scripts' loading functions should be declared:
++void AddSC_dungeon_scale();
+ 
+ // The name of this function should match:
+ // void Add${NameOfDirectory}Scripts()
+ void AddCustomScripts()
+ {
++    AddSC_dungeon_scale();
+ }
+diff --git a/src/server/scripts/Custom/dungeon_scale.cpp b/src/server/scripts/Custom/dungeon_scale.cpp
+new file mode 100644
+index 00000000..652d8713
+--- /dev/null
++++ b/src/server/scripts/Custom/dungeon_scale.cpp
+@@ -0,0 +1,1011 @@
++/*
++ * DungeonScale: scales 5-man dungeon creatures to the number of players inside the instance and caps how hard a
++ * single hit from a scaled creature can land. Ported to TrinityCore 3.3.5 from zrbfacore
++ * (tools/bfa/dungeon-scale*.patch), which ported it from zrpandaria548. Settings live in worldserver.conf
++ * (DungeonScale.*).
++ *
++ * Needs the core hooks added by tools/wotlk/dungeon-scale.patch: AllCreatureScript, PlayerScript::OnUpdate and
++ * UnitScript::ModifyHealReceived.
++ */
++
++#include "ScriptMgr.h"
++#include "AchievementMgr.h"
++#include "Chat.h"
++#include "ChatCommand.h"
++#include "Config.h"
++#include "Creature.h"
++#include "DatabaseEnv.h"
++#include "DBCStores.h"
++#include "Log.h"
++#include "Map.h"
++#include "ObjectMgr.h"
++#include "Player.h"
++#include "RBAC.h"
++#include "TemporarySummon.h"
++#include "Timer.h"
++#include "WorldSession.h"
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cctype>
++#include <cmath>
++#include <cstdlib>
++#include <memory>
++#include <mutex>
++#include <sstream>
++#include <string>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++using namespace Trinity::ChatCommands;
++
++namespace DungeonScale
++{
++    // How a creature is treated for scaling.
++    enum class Rank : uint8
++    {
++        Normal   = 0,
++        Elite    = 1,
++        MiniBoss = 2,
++        EndBoss  = 3,
++    };
++    constexpr std::size_t RANK_COUNT = 4;
++
++    // Which family of multipliers an instance uses. WotLK has no scenarios.
++    enum class Content : uint8
++    {
++        Dungeon  = 0,
++        Raid     = 1,
++    };
++    constexpr std::size_t CONTENT_COUNT = 2;
++
++    enum class Stat : uint8
++    {
++        Health = 0,
++        Damage = 1,
++    };
++    constexpr std::size_t STAT_COUNT = 2;
++
++    // Per-map overrides from DungeonScale.Map.<mapId>.* keys. A negative value means "not set".
++    struct MapOverride
++    {
++        int8 enable = -1;
++        std::array<float, STAT_COUNT> allRanks = { { -1.0f, -1.0f } };
++        std::array<std::array<float, RANK_COUNT>, STAT_COUNT> perRank = { { { { -1.0f, -1.0f, -1.0f, -1.0f } }, { { -1.0f, -1.0f, -1.0f, -1.0f } } } };
++    };
++
++    // Immutable snapshot of the DungeonScale.* settings. A new one is built on every (re)load.
++    struct ScaleConfig
++    {
++        bool enable = false;
++        std::array<bool, CONTENT_COUNT> contentEnabled = { { true, false } };
++        uint32 minPlayers = 1;
++        bool summonsInheritBossScaling = true;
++        std::unordered_set<uint32> ignoredEntries;
++
++        // soloValue[content][stat][rank] = multiplier when the instance holds MinPlayers players.
++        std::array<std::array<std::array<float, RANK_COUNT>, STAT_COUNT>, CONTENT_COUNT> soloValue{};
++
++        std::unordered_map<uint32, MapOverride> mapOverrides;
++        std::unordered_map<uint32, Rank> rankOverrides;
++
++        // Largest share of the victim's max health one hit from a scaled creature may deal (0 = no cap).
++        float hitCapPct = 35.0f;
++
++        bool xpEnable = true;                   // false: no kill XP inside scaled instances
++        bool xpStopAfterCompletion = true;      // no kill XP once the player has the dungeon's achievement for this mode
++    };
++
++    // Why a player gets no kill XP in a scaled instance. Quests and other XP without a victim are never blocked.
++    enum class XPBlock : uint8
++    {
++        None,
++        Disabled,       // DungeonScale.XP.Enable = 0
++        Completed,      // DungeonScale.XP.StopAfterCompletion = 1 and the dungeon's achievement is done
++    };
++
++    // What one creature is currently scaled for.
++    struct CreatureScale
++    {
++        uint32 players = 0;
++        uint32 generation = 0;
++        float guardianBase = 0.0f;      // unscaled health base of a guardian summon (0 = not a guardian)
++    };
++
++    // Everything known about one instance. Only ever touched by the thread updating that map.
++    struct InstanceState
++    {
++        std::unordered_map<Creature*, CreatureScale> creatures;
++        uint32 players = 0;             // effective player count the instance should be scaled for
++        uint32 generation = 0;          // config generation the instance should be scaled for
++        bool pending = false;           // some creatures still wait (in combat) for the values above
++        uint32 lastRefresh = 0;         // getMSTime() of the last refresh from a player update
++    };
++
++    namespace
++    {
++        std::string const MAP_PREFIX = "DungeonScale.Map.";
++
++        char const* const RANK_NAMES[RANK_COUNT] = { "Normal", "Elite", "MiniBoss", "EndBoss" };
++        char const* const CONTENT_NAMES[CONTENT_COUNT] = { "Dungeon", "Raid" };
++        char const* const STAT_NAMES[STAT_COUNT] = { "Health", "Damage" };
++
++        // Defaults for DungeonScale.<Content>.<Stat>.<Rank>, used when a key is missing from worldserver.conf.
++        float const DEFAULT_SOLO[CONTENT_COUNT][STAT_COUNT][RANK_COUNT] =
++        {
++            //  Normal Elite  MiniBoss EndBoss
++            { { 0.30f, 0.30f, 0.35f, 0.40f },       // Dungeon  Health
++              { 0.30f, 0.30f, 0.35f, 0.35f } },     // Dungeon  Damage
++            { { 0.08f, 0.08f, 0.10f, 0.12f },       // Raid     Health
++              { 0.15f, 0.15f, 0.15f, 0.15f } },     // Raid     Damage
++        };
++
++        // How often each player's update re-checks its instance for joins, leaves and creatures leaving combat.
++        uint32 const REFRESH_INTERVAL_MS = 1000;
++
++        std::string ToLower(std::string value)
++        {
++            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return char(std::tolower(c)); });
++            return value;
++        }
++
++        std::string Trim(std::string const& value)
++        {
++            std::size_t first = value.find_first_not_of(" \t\"");
++            if (first == std::string::npos)
++                return "";
++            std::size_t last = value.find_last_not_of(" \t\"");
++            return value.substr(first, last - first + 1);
++        }
++
++        std::vector<std::string> Split(std::string const& value, char separator)
++        {
++            std::vector<std::string> parts;
++            std::stringstream stream(value);
++            std::string part;
++            while (std::getline(stream, part, separator))
++                parts.push_back(Trim(part));
++            return parts;
++        }
++
++        bool ParseRank(std::string const& text, Rank& rank)
++        {
++            std::string const name = ToLower(Trim(text));
++            for (uint8 i = 0; i < RANK_COUNT; ++i)
++            {
++                if (name == ToLower(RANK_NAMES[i]) || name == std::to_string(i))
++                {
++                    rank = Rank(i);
++                    return true;
++                }
++            }
++            return false;
++        }
++
++        bool ParseStat(std::string const& text, Stat& stat)
++        {
++            std::string const name = ToLower(text);
++            for (uint8 i = 0; i < STAT_COUNT; ++i)
++            {
++                if (name == ToLower(STAT_NAMES[i]))
++                {
++                    stat = Stat(i);
++                    return true;
++                }
++            }
++            return false;
++        }
++
++        bool ParseMultiplier(std::string const& text, float& value)
++        {
++            char* end = nullptr;
++            value = std::strtof(text.c_str(), &end);
++            return end != text.c_str() && value > 0.0f && value <= 10.0f;
++        }
++
++        uint64 StateKey(Map const* map)
++        {
++            return (uint64(map->GetId()) << 32) | uint64(map->GetInstanceId());
++        }
++
++        Content GetContent(Map const* map)
++        {
++            return map->IsRaid() ? Content::Raid : Content::Dungeon;
++        }
++
++        // Same test as achievement_criteria_data type 12 (ACHIEVEMENT_CRITERIA_DATA_TYPE_MAP_DIFFICULTY).
++        bool DifficultyMatches(Map const* map, uint32 difficulty)
++        {
++            if (map->IsRaid())
++            {
++                bool const requires25ManRaid = difficulty == RAID_DIFFICULTY_25MAN_NORMAL || difficulty == RAID_DIFFICULTY_25MAN_HEROIC;
++                if (map->Is25ManRaid() != requires25ManRaid)
++                    return false;
++            }
++            return map->GetSpawnMode() >= difficulty;
++        }
++    }
++
++    char const* RankName(Rank rank) { return RANK_NAMES[uint8(rank)]; }
++
++    class Manager
++    {
++    public:
++        static Manager* instance()
++        {
++            static Manager instance;
++            return &instance;
++        }
++
++        ScaleConfig const& GetConfig() const { return *_config.load(std::memory_order_acquire); }
++
++        void LoadConfig(bool reload)
++        {
++            std::unique_ptr<ScaleConfig> cfg = std::make_unique<ScaleConfig>();
++
++            cfg->enable = sConfigMgr->GetBoolDefault("DungeonScale.Enable", false);
++            for (uint8 c = 0; c < CONTENT_COUNT; ++c)
++            {
++                std::string const key = std::string("DungeonScale.") + CONTENT_NAMES[c] + ".Enable";
++                cfg->contentEnabled[c] = sConfigMgr->GetBoolDefault(key, Content(c) == Content::Dungeon);
++            }
++            cfg->minPlayers = uint32(std::max(1, sConfigMgr->GetIntDefault("DungeonScale.MinPlayers", 1)));
++            cfg->summonsInheritBossScaling = sConfigMgr->GetBoolDefault("DungeonScale.Summons.InheritBossScaling", true);
++
++            for (std::string const& entry : Split(sConfigMgr->GetStringDefault("DungeonScale.IgnoreEntries", ""), ','))
++                if (uint32 id = uint32(std::strtoul(entry.c_str(), nullptr, 10)))
++                    cfg->ignoredEntries.insert(id);
++
++            // DungeonScale.<Content>.<Stat>.<Rank>
++            for (uint8 c = 0; c < CONTENT_COUNT; ++c)
++            {
++                for (uint8 s = 0; s < STAT_COUNT; ++s)
++                {
++                    for (uint8 r = 0; r < RANK_COUNT; ++r)
++                    {
++                        std::string const key = std::string("DungeonScale.") + CONTENT_NAMES[c] + "." + STAT_NAMES[s] + "." + RANK_NAMES[r];
++                        float value = DEFAULT_SOLO[c][s][r];
++                        std::string const text = Trim(sConfigMgr->GetStringDefault(key, "", true));
++                        if (!text.empty() && !ParseMultiplier(text, value))
++                        {
++                            TC_LOG_ERROR("scripts", "[DungeonScale] {} = '{}' is not a multiplier in (0, 10]; using {:.2f}.", key, text, DEFAULT_SOLO[c][s][r]);
++                            value = DEFAULT_SOLO[c][s][r];
++                        }
++                        cfg->soloValue[c][s][r] = value;
++                    }
++                }
++            }
++
++            // DungeonScale.Map.<mapId>.Enable | .<Stat> | .<Stat>.<Rank>
++            for (std::string const& key : sConfigMgr->GetKeysByString(MAP_PREFIX))
++            {
++                if (key.compare(0, MAP_PREFIX.size(), MAP_PREFIX) != 0)
++                    continue;
++
++                std::vector<std::string> const parts = Split(key.substr(MAP_PREFIX.size()), '.');
++                std::string const text = Trim(sConfigMgr->GetStringDefault(key, ""));
++                uint32 const mapId = parts.empty() ? 0 : uint32(std::strtoul(parts[0].c_str(), nullptr, 10));
++                if (parts.size() < 2 || (!mapId && parts[0] != "0") || text.empty())
++                {
++                    TC_LOG_ERROR("scripts", "[DungeonScale] Ignoring malformed override '{}'.", key);
++                    continue;
++                }
++
++                MapOverride& entry = cfg->mapOverrides[mapId];
++                Stat stat;
++                Rank rank;
++                float value;
++                if (parts.size() == 2 && ToLower(parts[1]) == "enable")
++                    entry.enable = sConfigMgr->GetBoolDefault(key, true) ? 1 : 0;
++                else if (!ParseStat(parts[1], stat) || (parts.size() == 3 && !ParseRank(parts[2], rank)) || parts.size() > 3)
++                    TC_LOG_ERROR("scripts", "[DungeonScale] Unknown override key '{}' (expected Enable, Health, Damage, Health.<Rank> or Damage.<Rank>).", key);
++                else if (!ParseMultiplier(text, value))
++                    TC_LOG_ERROR("scripts", "[DungeonScale] {} = '{}' is not a multiplier in (0, 10]; ignored.", key, text);
++                else if (parts.size() == 2)
++                    entry.allRanks[uint8(stat)] = value;
++                else
++                    entry.perRank[uint8(stat)][uint8(rank)] = value;
++            }
++
++            // DungeonScale.RankOverride = "entry:Rank, entry:Rank"
++            for (std::string const& pair : Split(sConfigMgr->GetStringDefault("DungeonScale.RankOverride", ""), ','))
++            {
++                if (pair.empty())
++                    continue;
++                std::vector<std::string> const fields = Split(pair, ':');
++                Rank rank;
++                uint32 const entry = fields.size() == 2 ? uint32(std::strtoul(fields[0].c_str(), nullptr, 10)) : 0;
++                if (!entry || !ParseRank(fields[1], rank))
++                {
++                    TC_LOG_ERROR("scripts", "[DungeonScale] Ignoring malformed RankOverride entry '{}' (expected entry:Normal|Elite|MiniBoss|EndBoss).", pair);
++                    continue;
++                }
++                cfg->rankOverrides[entry] = rank;
++            }
++
++            cfg->hitCapPct = std::min(100.0f, std::max(0.0f, sConfigMgr->GetFloatDefault("DungeonScale.HitCap.Pct", 35.0f)));
++            cfg->xpEnable = sConfigMgr->GetBoolDefault("DungeonScale.XP.Enable", true);
++            cfg->xpStopAfterCompletion = sConfigMgr->GetBoolDefault("DungeonScale.XP.StopAfterCompletion", true);
++
++            TC_LOG_INFO("server.loading", "[DungeonScale] {} config: {}, {} map override(s), {} rank override(s), hit cap {:.0f}%, XP {}{}.",
++                reload ? "Reloaded" : "Loaded", cfg->enable ? "ENABLED" : "disabled", uint32(cfg->mapOverrides.size()),
++                uint32(cfg->rankOverrides.size()), cfg->hitCapPct, cfg->xpEnable ? "on" : "OFF",
++                cfg->xpEnable && cfg->xpStopAfterCompletion ? " until the dungeon is completed" : "");
++
++            // Publish the new snapshot. Old ones are kept so that no reader ever sees freed memory.
++            _configs.push_back(std::move(cfg));
++            _config.store(_configs.back().get(), std::memory_order_release);
++            ++_generation;                                          // makes every instance re-apply health
++        }
++
++        // Heroic and 10/25-man achievements tell their mode apart only through achievement_criteria_data rows of
++        // type 12 (map difficulty), which AchievementGlobalMgr keeps private. Read them once at startup.
++        void LoadCriteriaDifficulties()
++        {
++            std::lock_guard<std::mutex> guard(_completionLock);
++            _criteriaDifficulty.clear();
++            _completionAchievements.clear();
++
++            if (QueryResult result = WorldDatabase.Query("SELECT criteria_id, value1 FROM achievement_criteria_data WHERE type = 12"))
++            {
++                do
++                {
++                    Field* fields = result->Fetch();
++                    _criteriaDifficulty[fields[0].GetUInt32()] = fields[1].GetUInt32();
++                } while (result->NextRow());
++            }
++
++            TC_LOG_INFO("server.loading", "[DungeonScale] Loaded {} achievement criteria difficulty requirement(s).", uint32(_criteriaDifficulty.size()));
++        }
++
++        bool IsScaledMap(Map const* map) const
++        {
++            ScaleConfig const& cfg = GetConfig();
++            if (!cfg.enable || !map || !map->IsDungeon())
++                return false;
++
++            auto itr = cfg.mapOverrides.find(map->GetId());
++            if (itr != cfg.mapOverrides.end() && itr->second.enable >= 0)
++                return itr->second.enable == 1;
++
++            return cfg.contentEnabled[uint8(GetContent(map))];
++        }
++
++        bool IsScalable(Creature const* creature) const
++        {
++            if (!creature || creature->IsPet() || creature->IsTotem())
++                return false;
++
++            // Player pets, guardians, charmed mobs and vehicles players can ride are left alone.
++            if (creature->IsControlledByPlayer() || creature->GetCharmerOrOwnerPlayerOrPlayerItself())
++                return false;
++            if (creature->IsVehicle() && !creature->IsHostileToPlayers())
++                return false;
++
++            if (GetConfig().ignoredEntries.count(creature->GetEntry()))
++                return false;
++
++            return IsScaledMap(creature->GetMap());
++        }
++
++        Rank GetBaseRank(Creature const* creature) const
++        {
++            ScaleConfig const& cfg = GetConfig();
++            CreatureTemplate const* cinfo = creature->GetCreatureTemplate();
++
++            auto itr = cfg.rankOverrides.find(creature->GetEntry());
++            if (itr != cfg.rankOverrides.end())
++                return itr->second;
++
++            // IsDungeonBoss() comes from instance_encounters, which also marks the final boss.
++            if (creature->IsDungeonBoss() || cinfo->rank == CREATURE_ELITE_WORLDBOSS || (cinfo->type_flags & CREATURE_TYPE_FLAG_BOSS_MOB))
++                return IsEndBoss(creature) ? Rank::EndBoss : Rank::MiniBoss;
++
++            if (cinfo->rank == CREATURE_ELITE_ELITE || cinfo->rank == CREATURE_ELITE_RAREELITE)
++                return Rank::Elite;
++
++            return Rank::Normal;
++        }
++
++        Rank GetScalingRank(Creature const* creature) const
++        {
++            Rank const rank = GetBaseRank(creature);
++            if (!GetConfig().summonsInheritBossScaling || !creature->IsSummon())
++                return rank;
++
++            // Adds and triggers summoned by a boss are scaled like the boss itself.
++            if (WorldObject* summoner = creature->ToTempSummon()->GetSummoner())
++                if (Creature* boss = summoner->ToCreature())
++                    if (boss != creature && !boss->IsControlledByPlayer())
++                    {
++                        Rank const bossRank = GetBaseRank(boss);
++                        if (bossRank >= Rank::MiniBoss && bossRank > rank)
++                            return bossRank;
++                    }
++
++            return rank;
++        }
++
++        uint32 GetMaxPlayers(Map const* map) const
++        {
++            if (InstanceMap const* instance = map->ToInstanceMap())
++                if (uint32 maxPlayers = instance->GetMaxPlayers())
++                    return maxPlayers;
++
++            return GetContent(map) == Content::Raid ? 10 : 5;
++        }
++
++        uint32 GetEffectivePlayers(Map const* map) const
++        {
++            uint32 const maxPlayers = GetMaxPlayers(map);
++            uint32 const minPlayers = std::min(GetConfig().minPlayers, maxPlayers);
++            return std::max(minPlayers, std::min(map->GetPlayersCountExceptGMs(), maxPlayers));
++        }
++
++        // Player count this creature is scaled for right now.
++        uint32 GetScaledPlayers(Creature const* creature)
++        {
++            Map const* map = creature->GetMap();
++            if (InstanceState* state = FindState(map))
++            {
++                auto itr = state->creatures.find(const_cast<Creature*>(creature));
++                if (itr != state->creatures.end() && itr->second.players)
++                    return itr->second.players;
++            }
++            return GetEffectivePlayers(map);
++        }
++
++        float GetMultiplier(Map const* map, Rank rank, Stat stat, uint32 players) const
++        {
++            ScaleConfig const& cfg = GetConfig();
++            uint8 const s = uint8(stat);
++            uint8 const r = uint8(rank);
++
++            float solo = cfg.soloValue[uint8(GetContent(map))][s][r];
++            auto itr = cfg.mapOverrides.find(map->GetId());
++            if (itr != cfg.mapOverrides.end())
++            {
++                if (itr->second.perRank[s][r] > 0.0f)
++                    solo = itr->second.perRank[s][r];
++                else if (itr->second.allRanks[s] > 0.0f)
++                    solo = itr->second.allRanks[s];
++            }
++
++            // Straight line from the solo value (1 player) to 1.0 (full group).
++            uint32 const maxPlayers = GetMaxPlayers(map);
++            if (players >= maxPlayers || maxPlayers <= 1)
++                return 1.0f;
++
++            float const progress = float(std::max(players, 1u) - 1) / float(maxPlayers - 1);
++            return solo + (1.0f - solo) * progress;
++        }
++
++        float GetMultiplier(Creature const* creature, Stat stat)
++        {
++            return GetMultiplier(creature->GetMap(), GetScalingRank(creature), stat, GetScaledPlayers(creature));
++        }
++
++        // Picks up player count / config changes. Creatures out of combat are rescaled right away,
++        // creatures in combat keep their values until they leave combat. Must run on the thread
++        // updating that map (player updates, GM commands).
++        void RefreshInstance(Map* map)
++        {
++            if (!map || !map->IsDungeon())
++                return;
++
++            InstanceState* state = FindState(map);
++            if (!state)
++                return;
++
++            uint32 const players = GetEffectivePlayers(map);
++            uint32 const generation = _generation.load(std::memory_order_relaxed);
++            if (state->players != players || state->generation != generation)
++            {
++                state->players = players;
++                state->generation = generation;
++                state->pending = true;
++            }
++
++            if (!state->pending)
++                return;
++
++            bool waiting = false;
++            uint32 rescaled = 0;
++            for (auto& itr : state->creatures)
++            {
++                CreatureScale& scale = itr.second;
++                if (scale.players == players && scale.generation == generation)
++                    continue;
++
++                if (itr.first->IsInCombat())
++                {
++                    waiting = true;
++                    continue;
++                }
++
++                scale.players = players;
++                scale.generation = generation;
++                ApplyHealth(itr.first, players, scale.guardianBase);
++                ++rescaled;
++            }
++            state->pending = waiting;
++
++            if (rescaled)
++                TC_LOG_DEBUG("scripts", "[DungeonScale] Map {} instance {}: rescaled {} creature(s) for {}/{} player(s){}.",
++                    map->GetId(), map->GetInstanceId(), rescaled, players, GetMaxPlayers(map), waiting ? ", others wait until out of combat" : "");
++        }
++
++        // Refreshes the player's instance about once a second.
++        void OnPlayerUpdate(Player* player)
++        {
++            Map* map = player->GetMap();
++            if (!map || !map->IsDungeon())
++                return;
++
++            InstanceState* state = FindState(map);
++            if (!state)
++                return;
++
++            // Every player in the instance is updated on the same thread in the same tick, so one shared timestamp is enough.
++            uint32 const now = getMSTime();
++            if (state->lastRefresh && getMSTimeDiff(state->lastRefresh, now) < REFRESH_INTERVAL_MS)
++                return;
++            state->lastRefresh = now;
++
++            RefreshInstance(map);
++        }
++
++        void OnCreatureAddWorld(Creature* creature)
++        {
++            if (IsScalable(creature))
++                Track(creature);
++        }
++
++        void OnCreatureRemoveWorld(Creature* creature)
++        {
++            Map const* map = creature->GetMap();
++            if (!map || !map->IsDungeon())
++                return;
++
++            if (InstanceState* state = FindState(map))
++            {
++                state->creatures.erase(creature);
++                if (state->creatures.empty())
++                    EraseState(map);
++            }
++        }
++
++        void OnCreatureSelectLevel(Creature* creature)
++        {
++            // Spawning creatures are handled by OnCreatureAddWorld once they are fully set up;
++            // this catches entry changes of creatures already in the world.
++            if (creature->IsInWorld() && IsScalable(creature))
++                Track(creature);
++        }
++
++        uint32 ScaleDamage(Unit* attacker, uint32 damage)
++        {
++            if (!damage || !attacker || attacker->GetTypeId() != TYPEID_UNIT)
++                return damage;
++
++            Creature* creature = attacker->ToCreature();
++            if (!IsScalable(creature))
++                return damage;
++
++            return uint32(float(damage) * GetMultiplier(creature, Stat::Damage));
++        }
++
++        uint32 ScaleHeal(Unit* healer, Unit* receiver, uint32 heal)
++        {
++            // Only NPC-on-NPC healing is scaled, so a mob healing a scaled ally does not out-heal the scaling.
++            if (!heal || !healer || !receiver || receiver->GetTypeId() != TYPEID_UNIT)
++                return heal;
++            if (healer->GetTypeId() == TYPEID_PLAYER || healer->IsControlledByPlayer())
++                return heal;
++
++            Creature* target = receiver->ToCreature();
++            if (!IsScalable(target))
++                return heal;
++
++            return uint32(float(heal) * GetMultiplier(target, Stat::Health));
++        }
++
++        uint32 CapHit(Unit* attacker, Unit* victim, uint32 damage)
++        {
++            ScaleConfig const& cfg = GetConfig();
++            if (!damage || cfg.hitCapPct <= 0.0f || !attacker || !victim || attacker == victim)
++                return damage;
++            if (attacker->GetTypeId() != TYPEID_UNIT || !victim->GetCharmerOrOwnerPlayerOrPlayerItself())
++                return damage;
++
++            Creature* creature = attacker->ToCreature();
++            if (!IsScalable(creature))
++                return damage;
++
++            // A full group fights stock creatures, cap included.
++            if (GetScaledPlayers(creature) >= GetMaxPlayers(creature->GetMap()))
++                return damage;
++
++            uint32 const cap = std::max(1u, uint32(float(victim->GetMaxHealth()) * cfg.hitCapPct / 100.0f));
++            return std::min(damage, cap);
++        }
++
++        // Whether (and why) the player earns no kill XP where they are now.
++        XPBlock GetXPBlock(Player const* player, uint32* achievementId = nullptr)
++        {
++            Map const* map = player->GetMap();
++            if (!IsScaledMap(map))
++                return XPBlock::None;
++
++            ScaleConfig const& cfg = GetConfig();
++            if (!cfg.xpEnable)
++                return XPBlock::Disabled;
++            if (!cfg.xpStopAfterCompletion)
++                return XPBlock::None;
++
++            for (uint32 completion : GetCompletionAchievements(map))
++            {
++                if (!player->HasAchieved(completion))
++                    continue;
++
++                if (achievementId)
++                    *achievementId = completion;
++                return XPBlock::Completed;
++            }
++            return XPBlock::None;
++        }
++
++        // Achievements that mark this map and mode as completed: not statistics, with a criteria killing a
++        // creature, made for this map (Achievement InstanceID) or killing its final boss (instance_encounters
++        // row with lastEncounterDungeon), and whose difficulty requirement (if any) holds on this map.
++        // Built once per map and difficulty; DBC and world data never change.
++        std::vector<uint32> const& GetCompletionAchievements(Map const* map)
++        {
++            uint32 const key = (map->GetId() << 8) | uint32(map->GetSpawnMode());
++            std::lock_guard<std::mutex> guard(_completionLock);
++            auto itr = _completionAchievements.find(key);
++            if (itr != _completionAchievements.end())
++                return itr->second;
++
++            std::vector<uint32>& completions = _completionAchievements[key];
++
++            std::unordered_set<uint32> finalBosses;
++            for (DungeonEncounter const& encounter : sObjectMgr->GetDungeonEncounterList(map->GetId(), map->GetDifficultyID()))
++                if (encounter.lastEncounterDungeon && encounter.creditType == ENCOUNTER_CREDIT_KILL_CREATURE)
++                    finalBosses.insert(encounter.creditEntry);
++
++            std::unordered_set<uint32> seen;
++            for (AchievementCriteriaEntry const* criteria : sAchievementMgr->GetAchievementCriteriaByType(ACHIEVEMENT_CRITERIA_TYPE_KILL_CREATURE, 0))
++            {
++                AchievementEntry const* achievement = sAchievementStore.LookupEntry(criteria->AchievementID);
++                if (!achievement || (achievement->Flags & ACHIEVEMENT_FLAG_COUNTER))
++                    continue;
++
++                bool const killsFinalBoss = finalBosses.count(criteria->Asset.CreatureID) != 0;
++                if (achievement->InstanceID != int32(map->GetId()) && !(achievement->InstanceID == -1 && killsFinalBoss))
++                    continue;
++
++                auto difficulty = _criteriaDifficulty.find(criteria->ID);
++                if (difficulty != _criteriaDifficulty.end() && !DifficultyMatches(map, difficulty->second))
++                    continue;
++
++                if (seen.insert(achievement->ID).second)
++                    completions.push_back(achievement->ID);
++            }
++            return completions;
++        }
++
++    private:
++        Manager() : _generation(1)
++        {
++            _configs.push_back(std::make_unique<ScaleConfig>());     // disabled until the config is loaded
++            _config.store(_configs.back().get(), std::memory_order_release);
++        }
++
++        bool IsEndBoss(Creature const* creature) const
++        {
++            Map const* map = creature->GetMap();
++            for (DungeonEncounter const& encounter : sObjectMgr->GetDungeonEncounterList(map->GetId(), map->GetDifficultyID()))
++                if (encounter.creditType == ENCOUNTER_CREDIT_KILL_CREATURE
++                    && encounter.creditEntry == creature->GetEntry() && encounter.lastEncounterDungeon)
++                    return true;
++
++            return false;
++        }
++
++        void Track(Creature* creature)
++        {
++            Map* map = creature->GetMap();
++            InstanceState& state = GetOrCreateState(map);
++            uint32 const players = GetEffectivePlayers(map);
++            uint32 const generation = _generation.load(std::memory_order_relaxed);
++            if (!state.players)
++            {
++                state.players = players;
++                state.generation = generation;
++            }
++
++            // A creature that is just spawning (or respawning) is scaled for the players inside right now.
++            CreatureScale& scale = state.creatures[creature];
++            scale.players = players;
++            scale.generation = generation;
++
++            // Guardian::UpdateMaxHealth builds max health from CreateHealth plus the BASE_VALUE modifier (other
++            // creatures use the modifier alone), so a guardian's unscaled base is remembered before scaling it.
++            if (creature->IsGuardian() && scale.guardianBase <= 0.0f)
++                scale.guardianBase = creature->GetFlatModifierValue(UNIT_MOD_HEALTH, BASE_VALUE) + float(creature->GetCreateHealth());
++
++            ApplyHealth(creature, players, scale.guardianBase);
++        }
++
++        void ApplyHealth(Creature* creature, uint32 players, float guardianBase) const
++        {
++            bool const guardian = creature->IsGuardian();
++            float const createPart = guardian ? float(creature->GetCreateHealth()) : 0.0f;
++            float const base = guardian ? guardianBase : float(creature->GetCreateHealth());
++            if (base <= 0.0f)
++                return;
++
++            float const multiplier = IsScalable(creature) ? GetMultiplier(creature->GetMap(), GetScalingRank(creature), Stat::Health, players) : 1.0f;
++            float const wanted = std::max(1.0f, std::floor(base * multiplier));
++            if (std::fabs(creature->GetFlatModifierValue(UNIT_MOD_HEALTH, BASE_VALUE) + createPart - wanted) < 0.5f)
++                return;
++
++            float const pct = creature->GetMaxHealth() ? creature->GetHealthPct() : 100.0f;
++
++            // Scale the base value (not max health directly) so health auras keep stacking on top of it.
++            creature->SetStatFlatModifier(UNIT_MOD_HEALTH, BASE_VALUE, wanted - createPart);
++            creature->UpdateMaxHealth();
++
++            if (creature->IsAlive())
++            {
++                uint32 const maxHealth = creature->GetMaxHealth();
++                uint32 const health = uint32(std::ceil(float(maxHealth) * pct / 100.0f));
++                creature->SetHealth(std::max(1u, std::min(health, maxHealth)));
++            }
++
++            // Loot and kill rewards need players to deal half the creature's health. That requirement was set
++            // from the unscaled health, which a scaled-down creature can never lose, so reset it to match.
++            creature->ResetPlayerDamageReq();
++        }
++
++        InstanceState* FindState(Map const* map)
++        {
++            std::lock_guard<std::mutex> guard(_stateLock);
++            auto itr = _states.find(StateKey(map));
++            return itr == _states.end() ? nullptr : &itr->second;
++        }
++
++        InstanceState& GetOrCreateState(Map const* map)
++        {
++            std::lock_guard<std::mutex> guard(_stateLock);
++            return _states[StateKey(map)];
++        }
++
++        void EraseState(Map const* map)
++        {
++            std::lock_guard<std::mutex> guard(_stateLock);
++            _states.erase(StateKey(map));
++        }
++
++        std::atomic<ScaleConfig const*> _config;
++        std::vector<std::unique_ptr<ScaleConfig>> _configs;          // old snapshots stay alive: readers never lock
++        std::atomic<uint32> _generation;
++
++        std::mutex _stateLock;                                  // guards the _states container, not its values
++        std::unordered_map<uint64, InstanceState> _states;
++
++        std::mutex _completionLock;
++        std::unordered_map<uint32, uint32> _criteriaDifficulty;                     // criteria id -> required difficulty
++        std::unordered_map<uint32, std::vector<uint32>> _completionAchievements;    // map << 8 | spawn mode
++    };
++}
++
++#define sDungeonScale DungeonScale::Manager::instance()
++
++class DungeonScale_WorldScript : public WorldScript
++{
++public:
++    DungeonScale_WorldScript() : WorldScript("DungeonScale_WorldScript") { }
++
++    void OnConfigLoad(bool reload) override
++    {
++        sDungeonScale->LoadConfig(reload);
++    }
++
++    void OnStartup() override
++    {
++        sDungeonScale->LoadCriteriaDifficulties();
++    }
++};
++
++class DungeonScale_AllCreatureScript : public AllCreatureScript
++{
++public:
++    DungeonScale_AllCreatureScript() : AllCreatureScript("DungeonScale_AllCreatureScript") { }
++
++    void OnCreatureAddWorld(Creature* creature) override
++    {
++        sDungeonScale->OnCreatureAddWorld(creature);
++    }
++
++    void OnCreatureRemoveWorld(Creature* creature) override
++    {
++        sDungeonScale->OnCreatureRemoveWorld(creature);
++    }
++
++    void OnCreatureSelectLevel(Creature* creature) override
++    {
++        sDungeonScale->OnCreatureSelectLevel(creature);
++    }
++};
++
++class DungeonScale_UnitScript : public UnitScript
++{
++public:
++    DungeonScale_UnitScript() : UnitScript("DungeonScale_UnitScript") { }
++
++    void ModifyMeleeDamage(Unit* /*target*/, Unit* attacker, uint32& damage) override
++    {
++        damage = sDungeonScale->ScaleDamage(attacker, damage);
++    }
++
++    void ModifySpellDamageTaken(Unit* /*target*/, Unit* attacker, int32& damage) override
++    {
++        if (damage > 0)
++            damage = int32(sDungeonScale->ScaleDamage(attacker, uint32(damage)));
++    }
++
++    // This hook also runs for heal-over-time and leech ticks; heals are scaled in ModifyHealReceived,
++    // so only damage aimed at players and their pets is scaled here.
++    void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage) override
++    {
++        if (target && target->GetCharmerOrOwnerPlayerOrPlayerItself())
++            damage = sDungeonScale->ScaleDamage(attacker, damage);
++    }
++
++    void ModifyHealReceived(Unit* healer, Unit* receiver, uint32& heal) override
++    {
++        heal = sDungeonScale->ScaleHeal(healer, receiver, heal);
++    }
++
++    // Runs on the final damage (after armor, crits and absorbs), so the cap is the most a hit can take off.
++    void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
++    {
++        damage = sDungeonScale->CapHit(attacker, victim, damage);
++    }
++};
++
++class DungeonScale_PlayerScript : public PlayerScript
++{
++public:
++    DungeonScale_PlayerScript() : PlayerScript("DungeonScale_PlayerScript") { }
++
++    // Player updates run on the thread updating the player's map, so the instance can be refreshed safely here.
++    void OnUpdate(Player* player, uint32 /*diff*/) override
++    {
++        sDungeonScale->OnPlayerUpdate(player);
++    }
++
++    // DungeonScale.XP.*: kills inside a scaled instance give no XP when switched off or once completed.
++    // Only kill XP has a victim; quest, exploration and other XP still count.
++    void OnGiveXP(Player* player, uint32& amount, Unit* victim) override
++    {
++        if (amount && victim && sDungeonScale->GetXPBlock(player) != DungeonScale::XPBlock::None)
++            amount = 0;
++    }
++};
++
++class DungeonScale_CommandScript : public CommandScript
++{
++public:
++    DungeonScale_CommandScript() : CommandScript("DungeonScale_CommandScript") { }
++
++    ChatCommandTable GetCommands() const override
++    {
++        static ChatCommandTable dungeonScaleCommandTable =
++        {
++            { "info",     HandleInfoCommand,     rbac::RBAC_PERM_COMMAND_NPC_INFO, Console::No },
++            { "creature", HandleCreatureCommand, rbac::RBAC_PERM_COMMAND_NPC_INFO, Console::No },
++        };
++        static ChatCommandTable commandTable =
++        {
++            { "dungeonscale", dungeonScaleCommandTable },
++        };
++        return commandTable;
++    }
++
++    // .dungeonscale info - scaling state of the instance you are in
++    static bool HandleInfoCommand(ChatHandler* handler)
++    {
++        Player* player = handler->GetSession()->GetPlayer();
++        Map* map = player->GetMap();
++        DungeonScale::ScaleConfig const& cfg = sDungeonScale->GetConfig();
++        sDungeonScale->RefreshInstance(map);
++
++        handler->PSendSysMessage("[DungeonScale] Module: %s | Hit cap: %.0f%% of max health", cfg.enable ? "ENABLED" : "disabled", cfg.hitCapPct);
++        handler->PSendSysMessage("Map %u (%s), difficulty %u, instance %u", map->GetId(), map->GetMapName(), uint32(map->GetSpawnMode()), map->GetInstanceId());
++
++        if (!sDungeonScale->IsScaledMap(map))
++        {
++            handler->PSendSysMessage("This map is NOT scaled (not an instance, content type disabled, or DungeonScale.Map.%u.Enable = 0).", map->GetId());
++            return true;
++        }
++
++        uint32 achievementId = 0;
++        switch (sDungeonScale->GetXPBlock(player, &achievementId))
++        {
++            case DungeonScale::XPBlock::Disabled:
++                handler->SendSysMessage("XP: quests only, kills give none inside scaled instances (DungeonScale.XP.Enable = 0).");
++                break;
++            case DungeonScale::XPBlock::Completed:
++            {
++                AchievementEntry const* achievement = sAchievementStore.LookupEntry(achievementId);
++                handler->PSendSysMessage("XP: quests only, kills give none: you completed this dungeon in this mode (achievement %u \"%s\").", achievementId,
++                    achievement ? achievement->Title[handler->GetSessionDbcLocale()] : "");
++                break;
++            }
++            default:
++                handler->PSendSysMessage("XP: given%s.", cfg.xpStopAfterCompletion ? " (kills stop giving XP once you complete this dungeon in this mode)" : "");
++                break;
++        }
++
++        if (cfg.xpEnable && cfg.xpStopAfterCompletion)
++        {
++            std::string ids;
++            for (uint32 completion : sDungeonScale->GetCompletionAchievements(map))
++                ids += (ids.empty() ? "" : ", ") + std::to_string(completion);
++            handler->PSendSysMessage("Achievements that complete this map in this mode: %s", ids.empty() ? "none found (XP is never stopped here)" : ids.c_str());
++        }
++
++        uint32 const players = sDungeonScale->GetEffectivePlayers(map);
++        handler->PSendSysMessage("Scaling for %u of %u player(s) (%u non-GM player(s) inside).", players, sDungeonScale->GetMaxPlayers(map), map->GetPlayersCountExceptGMs());
++        for (uint8 r = 0; r < DungeonScale::RANK_COUNT; ++r)
++        {
++            DungeonScale::Rank const rank = DungeonScale::Rank(r);
++            handler->PSendSysMessage("  %-8s health x%.3f  damage x%.3f", DungeonScale::RankName(rank),
++                sDungeonScale->GetMultiplier(map, rank, DungeonScale::Stat::Health, players),
++                sDungeonScale->GetMultiplier(map, rank, DungeonScale::Stat::Damage, players));
++        }
++        return true;
++    }
++
++    // .dungeonscale creature - how the selected creature is classified and scaled
++    static bool HandleCreatureCommand(ChatHandler* handler)
++    {
++        Creature* creature = handler->getSelectedCreature();
++        if (!creature)
++        {
++            handler->SendSysMessage("[DungeonScale] Select a creature first.");
++            handler->SetSentErrorMessage(true);
++            return false;
++        }
++
++        sDungeonScale->RefreshInstance(creature->GetMap());
++        handler->PSendSysMessage("[DungeonScale] %s (entry %u, template rank %u)", creature->GetName().c_str(), creature->GetEntry(), creature->GetCreatureTemplate()->rank);
++        if (!sDungeonScale->IsScalable(creature))
++        {
++            handler->SendSysMessage("Not scaled (player-owned, friendly vehicle, ignored entry, or map not scaled).");
++            return true;
++        }
++
++        handler->PSendSysMessage("Rank: %s (scaled as %s), scaled for %u player(s)%s", DungeonScale::RankName(sDungeonScale->GetBaseRank(creature)),
++            DungeonScale::RankName(sDungeonScale->GetScalingRank(creature)), sDungeonScale->GetScaledPlayers(creature),
++            creature->IsInCombat() ? ", in combat" : "");
++        handler->PSendSysMessage("Health x%.3f: %u / %u (unscaled base %u)", sDungeonScale->GetMultiplier(creature, DungeonScale::Stat::Health),
++            creature->GetHealth(), creature->GetMaxHealth(), creature->GetCreateHealth());
++        handler->PSendSysMessage("Damage x%.3f", sDungeonScale->GetMultiplier(creature, DungeonScale::Stat::Damage));
++        return true;
++    }
++};
++
++void AddSC_dungeon_scale()
++{
++    new DungeonScale_WorldScript();
++    new DungeonScale_AllCreatureScript();
++    new DungeonScale_UnitScript();
++    new DungeonScale_PlayerScript();
++    new DungeonScale_CommandScript();
++}
+diff --git a/src/server/worldserver/worldserver.conf.dist b/src/server/worldserver/worldserver.conf.dist
+index 7877a8cb..b699a279 100644
+--- a/src/server/worldserver/worldserver.conf.dist
++++ b/src/server/worldserver/worldserver.conf.dist
+@@ -4173,3 +4173,146 @@ Metric.OverallStatusInterval = 1
+ 
+ #
+ ###################################################################################################
++
++###################################################################################################
++# DUNGEON SCALE
++#   Scales dungeon creatures to the number of players inside the instance and
++#   caps how hard one hit can land.
++#
++# HOW SCALING WORKS
++#   Every multiplier below is the value used when ONE player is inside.
++#   It rises in a straight line to 1.0 at a full group, so a full group
++#   always fights stock mobs.
++#     5-man dungeon, value 0.30:
++#       1 player 0.30 | 2 players 0.475 | 3 players 0.65 | 4 players 0.825 | 5 players 1.00
++#   Health - the creature's max health (its current health % is kept).
++#   Damage - all damage the creature deals: melee, spells and DoTs.
++#   When a player joins or leaves, creatures out of combat are rescaled
++#   within a second; creatures in combat keep their values until the fight
++#   ends for them.
++#
++# RANKS
++#   Normal   - non-elite mobs (and rares).
++#   Elite    - elite and rare-elite mobs (most dungeon trash).
++#   MiniBoss - any boss that is NOT the final boss of the instance.
++#   EndBoss  - the final boss (lastEncounterDungeon in `instance_encounters`).
++#   Adds and triggers summoned by a boss are scaled like that boss.
++#
++# GM COMMANDS (same permission as .npc info)
++#   .dungeonscale info       - scaling state of the instance you are in
++#   .dungeonscale creature   - rank / multipliers of the selected creature
++#   GMs with GM mode ON do not count as players.
++#
++#   Changes take effect with ".reload config" (creatures out of combat are
++#   rescaled within a second).
++###################################################################################################
++
++#    DungeonScale.Enable
++#        Description: Master switch (scaling, hit cap and the XP settings below).
++#        Default:     0 - Disabled when the setting is missing
++
++DungeonScale.Enable = 1
++
++#    DungeonScale.Dungeon.Enable / DungeonScale.Raid.Enable
++#        Description: Which kinds of instances are scaled (normal and heroic).
++#                     A per-map DungeonScale.Map.<id>.Enable setting always wins.
++#        Default:     1 - Dungeons (5-man)
++#                     0 - Raids
++
++DungeonScale.Dungeon.Enable = 1
++DungeonScale.Raid.Enable = 0
++
++#    DungeonScale.MinPlayers
++#        Description: Scaling never assumes fewer players than this.
++#                     Example: 2 makes a solo player face the "2 players" values.
++#        Default:     1
++
++DungeonScale.MinPlayers = 1
++
++#    DungeonScale.Summons.InheritBossScaling
++#        Description: Creatures summoned by a MiniBoss / EndBoss use the boss's multipliers.
++#        Default:     1 - Enabled
++
++DungeonScale.Summons.InheritBossScaling = 1
++
++#    DungeonScale.IgnoreEntries
++#        Description: Comma separated creature entries that are never scaled
++#                     (e.g. encounter NPCs whose health is set by their script).
++#        Example:     "12345, 67890"
++#        Default:     ""
++
++DungeonScale.IgnoreEntries = ""
++
++#    DungeonScale.<Dungeon|Raid>.<Health|Damage>.<Normal|Elite|MiniBoss|EndBoss>
++#        Description: Multiplier with ONE player inside. Valid range 0.01 - 10.0
++#                     (above 1.0 makes small groups face HARDER mobs).
++
++DungeonScale.Dungeon.Health.Normal   = 0.30
++DungeonScale.Dungeon.Health.Elite    = 0.30
++DungeonScale.Dungeon.Health.MiniBoss = 0.35
++DungeonScale.Dungeon.Health.EndBoss  = 0.40
++
++DungeonScale.Dungeon.Damage.Normal   = 0.30
++DungeonScale.Dungeon.Damage.Elite    = 0.30
++DungeonScale.Dungeon.Damage.MiniBoss = 0.35
++DungeonScale.Dungeon.Damage.EndBoss  = 0.35
++
++# Raids (only used when DungeonScale.Raid.Enable = 1; the curve runs to the raid size, 10 or 25)
++DungeonScale.Raid.Health.Normal      = 0.08
++DungeonScale.Raid.Health.Elite       = 0.08
++DungeonScale.Raid.Health.MiniBoss    = 0.10
++DungeonScale.Raid.Health.EndBoss     = 0.12
++DungeonScale.Raid.Damage.Normal      = 0.15
++DungeonScale.Raid.Damage.Elite       = 0.15
++DungeonScale.Raid.Damage.MiniBoss    = 0.15
++DungeonScale.Raid.Damage.EndBoss     = 0.15
++
++#    DungeonScale.Map.<mapId>.Enable = 0|1          turn scaling off/on for one map
++#    DungeonScale.Map.<mapId>.Health = <value>      every rank's solo health on that map
++#    DungeonScale.Map.<mapId>.Damage = <value>      every rank's solo damage on that map
++#    DungeonScale.Map.<mapId>.Health.<Rank> = <v>   one rank (wins over the line above)
++#    DungeonScale.Map.<mapId>.Damage.<Rank> = <v>
++#        Description: Per-dungeon overrides; anything left out uses the values above.
++#                     ".dungeonscale info" (or ".gps") shows the map id. 36 is The Deadmines.
++#        Example:     DungeonScale.Map.36.Damage = 0.25
++
++#    DungeonScale.RankOverride
++#        Description: Force the rank of creature entries.
++#                     Format: "entry:Rank, entry:Rank" (Normal | Elite | MiniBoss | EndBoss)
++#        Example:     "639:EndBoss, 644:MiniBoss"
++#        Default:     ""
++
++DungeonScale.RankOverride = ""
++
++#    DungeonScale.HitCap.Pct
++#        Description: No single hit (or DoT tick) from a scaled creature takes more
++#                     than this percent of the victim's max health. Applies to
++#                     players and their pets while the group is not full.
++#                     The combat log still shows the uncapped number.
++#        Default:     35 - 0 disables the cap
++
++DungeonScale.HitCap.Pct = 35
++
++#    DungeonScale.XP.Enable
++#        Description: XP from kills inside scaled instances. Turn it off to test
++#                     dungeons without levelling out of them. Quests still give XP.
++#        Default:     1 - XP as usual
++#                     0 - no kill XP inside scaled instances (quest XP as usual)
++
++DungeonScale.XP.Enable = 1
++
++#    DungeonScale.XP.StopAfterCompletion
++#        Description: No kill XP inside a scaled dungeon once you have an
++#                     achievement for completing it that counts where you are,
++#                     even while you are still in its level range. A normal
++#                     achievement ("The Deadmines", "Utgarde Keep") counts in
++#                     Heroic too; a Heroic one ("Heroic: Utgarde Keep") only in
++#                     Heroic. Quests still give XP. `.dungeonscale info` shows
++#                     which achievements count.
++#        Default:     1 - no kill XP after completion
++#                     0 - kill XP every run
++
++DungeonScale.XP.StopAfterCompletion = 1
++
++#
++###################################################################################################
