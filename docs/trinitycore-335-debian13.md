@@ -21,10 +21,7 @@ pages, adapted where Debian 13 differs. The layout follows our
 | CMake 3.24, GCC 11.1 or Clang 11, Boost 1.74, OpenSSL 3, MySQL 8.0.34 | Debian 13 has CMake 3.31.6, GCC 14.2, Clang 19, Boost 1.83, OpenSSL 3.5. MySQL 8.4 LTS comes from Oracle. |
 | `git clone ... ~/TrinityCore`, install to `~/server` | Same steps, but kept under one folder: `~/wotlk/source`, `~/wotlk/source/build`, `~/wotlk/server`. |
 
-**What was verified, and how.** The package names, version minimums and config values here were
-checked against upstream's two pages and the `3.3.5` branch source (commit `e6570eb`, 2026-11-28),
-and the `su -` fix comes from a real failed run on our VM. The full build, database setup and first
-start haven't been run on the VM yet (see [step 11](#11-status)).
+**What was verified, and how.** Every step was run on our Debian 13 VM between 2026-11-29 and 2026-11-30, against the `3.3.5` branch (commit `e6570eb`, 2026-11-28), ending with a client logging in and playing. Problems we hit on the way are noted where they happen (`su -` in step 1, rerunning the database script in step 5).
 
 ## 0. VM sizing
 
@@ -105,6 +102,31 @@ systemctl restart mysql
 exit   # back to your normal user
 ```
 
+### Optional: MySQL access from another PC
+
+To manage the databases from a desktop client (HeidiSQL, DBeaver, MySQL Workbench), let MySQL listen on
+the LAN and add an account for that PC's address only (`192.168.4.127` here). As root:
+
+```sh
+echo "bind-address = 0.0.0.0" >> /etc/mysql/mysql.conf.d/trinity.cnf
+systemctl restart mysql
+ss -ltnp | grep 3306    # 0.0.0.0:3306, not 127.0.0.1:3306
+```
+
+Then, after step 5 has created the databases, a `trinity` account for that PC with rights on the three
+server databases only (safer than root, and separate from `trinity@localhost`, which the servers use):
+
+```sh
+mysql -u root -p -e "CREATE USER 'trinity'@'192.168.4.127' IDENTIFIED BY 'a-strong-password';
+  GRANT ALL PRIVILEGES ON auth.* TO 'trinity'@'192.168.4.127';
+  GRANT ALL PRIVILEGES ON characters.* TO 'trinity'@'192.168.4.127';
+  GRANT ALL PRIVILEGES ON world.* TO 'trinity'@'192.168.4.127';"
+```
+
+For full root access instead, create `'root'@'192.168.4.127'` the same way with
+`GRANT ALL PRIVILEGES ON *.* ... WITH GRANT OPTION`. Avoid `'root'@'%'`. If the VM has a firewall, open
+TCP 3306 for that address only. If the PC's address changes, create the account again for the new one.
+
 ## 3. Source
 
 As your normal user, not root:
@@ -154,6 +176,17 @@ and a `trinity` user, with the password `trinity`. Change it before running the 
 cd ~/wotlk/source
 sed "s/IDENTIFIED BY 'trinity'/IDENTIFIED BY 'choose-a-password'/" sql/create/create_mysql.sql \
   | mysql -u root -p
+```
+
+Use a password without a single quote (`'`), which would break the `sed` line.
+
+**Running it again.** If the user or databases already exist (from an earlier attempt), the script stops
+with `ERROR 1396 (HY000) at line 1: Operation CREATE USER failed for 'trinity'@'localhost'`. Upstream's
+drop script removes the `trinity` user and the `auth`, `characters` and `world` databases; then run the
+create line again. Only do this while the databases are still empty (before step 7), since it deletes them:
+
+```sh
+mysql -u root -p < sql/create/drop_mysql_8.sql
 ```
 
 You don't import anything by hand. `worldserver` fills empty databases itself on first start
@@ -300,9 +333,9 @@ new `sql/updates` files on its next start. A new TDB release is only needed for 
 
 | Step | State |
 |---|---|
-| 1-2: packages, MySQL 8.4 from Oracle's repository | first run failed with plain `su` (`ldconfig` not found, no `mysql-server`); fix in the guide, rerun pending |
-| 3-4: source, compile, install | not run yet |
-| 5: databases | not run yet |
-| 6: client data | not run yet |
-| 7-8: configuration, first start, realm address, account | not run yet |
-| 9: login and entering the world | not run yet |
+| 1: packages, Clang as default compiler | verified on the VM 2026-11-29 (Clang 19.1.7, GCC 14.2, CMake 3.31.6, Boost 1.83, OpenSSL 3.5.9). The first try failed with plain `su` (`ldconfig` not found, no `mysql-server`); `su -` fixed it. |
+| 2: MySQL 8.4 from Oracle's repository, remote access from a LAN PC | verified on the VM 2026-11-29 |
+| 3-4: source, compile, install | verified on the VM 2026-11-29 |
+| 5: databases | verified 2026-11-29, after a rerun that hit `ERROR 1396` (user left from an earlier attempt; see the drop-and-recreate note) |
+| 6-8: client data, configuration, first start, realm | verified 2026-11-29: the server is up and running |
+| 9: login and entering the world | verified 2026-11-30: logged in and played from a client on the LAN |
